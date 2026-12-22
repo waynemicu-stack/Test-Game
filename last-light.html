@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Last Light</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:#111412; color:#d9dfd5; font-family:Verdana, sans-serif; display:grid; place-items:center; }
+  main { width:min(94vw,680px); padding:22px 18px 26px; }
+  header { display:flex; justify-content:space-between; align-items:end; margin-bottom:12px; gap:12px; }
+  h1 { font-size:clamp(23px,5vw,32px); letter-spacing:3px; margin:0; font-weight:700; }
+  .sub { color:#829084; font-size:11px; letter-spacing:1.5px; margin-top:6px; }
+  .stats { display:flex; gap:18px; font-size:12px; color:#9da99e; }
+  .stats strong { color:#e3e9dc; display:block; font-size:20px; text-align:right; margin-top:3px; }
+  canvas { display:block; width:100%; aspect-ratio: 4 / 3; background:#171e19; border:1px solid #354238; image-rendering:pixelated; }
+  .bottom { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:13px; color:#849187; font-size:11px; line-height:1.6; }
+  button { border:1px solid #73866f; background:#27352a; color:#e3eadf; padding:10px 15px; font:inherit; cursor:pointer; letter-spacing:1px; }
+  button:hover { background:#344837; }
+  .hint { max-width:430px; }
+  kbd { border:1px solid #526052; padding:2px 5px; color:#dce5d8; }
+  @media(max-width:480px){ header{align-items:start; flex-direction:column}.stats{width:100%;justify-content:space-between}.stats strong{text-align:left}.bottom{align-items:flex-start;flex-direction:column} }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>LAST LIGHT</h1><div class="sub">A SMALL NIGHT-SHIFT PROBLEM</div></div>
+    <div class="stats">
+      <div>BATTERIES<strong id="score">0</strong></div>
+      <div>TIME<strong id="time">0:00</strong></div>
+      <div>BEST<strong id="best">0</strong></div>
+    </div>
+  </header>
+  <canvas id="game" width="640" height="480" aria-label="Last Light game area"></canvas>
+  <div class="bottom">
+    <div class="hint">Move with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or arrow keys. Collect the little lights. Don't let the shadows touch you.</div>
+    <button id="start">START SHIFT</button>
+  </div>
+</main>
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('score');
+  const timeEl = document.getElementById('time');
+  const bestEl = document.getElementById('best');
+  const startBtn = document.getElementById('start');
+  const W = canvas.width, H = canvas.height;
+  const keys = {};
+  let player, battery, shadows, score, startedAt, lastFrame, running, ended, best = 0;
+  try { best = Number(localStorage.getItem('lastLightBest')) || 0; } catch(e) {}
+  bestEl.textContent = best;
+
+  function reset() {
+    player = { x: W/2, y: H/2, r: 10, speed: 190, hit: 0 };
+    battery = spawnPoint(20);
+    shadows = [{x:80,y:80,r:13,speed:64},{x:560,y:390,r:13,speed:72}];
+    score = 0; startedAt = performance.now(); lastFrame = startedAt;
+    running = true; ended = false;
+    scoreEl.textContent = '0'; timeEl.textContent = '0:00';
+    startBtn.textContent = 'RESTART';
+  }
+  function spawnPoint(pad=25) {
+    return {x:pad+Math.random()*(W-pad*2), y:pad+Math.random()*(H-pad*2), r:6};
+  }
+  function clamp(v,min,max){return Math.max(min,Math.min(max,v));}
+  function circle(x,y,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
+  function drawGrid(){
+    ctx.fillStyle='#171e19';ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle='#202b23';ctx.lineWidth=1;
+    for(let x=0;x<W;x+=32){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+    for(let y=0;y<H;y+=32){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+    ctx.strokeStyle='#344337';ctx.strokeRect(12,12,W-24,H-24);
+  }
+  function draw(){
+    drawGrid();
+    // battery glow and casing
+    ctx.shadowBlur=18;ctx.shadowColor='#d8e99a';circle(battery.x,battery.y,10,'#b8d77e');ctx.shadowBlur=0;
+    ctx.fillStyle='#263326';ctx.fillRect(battery.x-3,battery.y-7,6,14);
+    // shadows
+    shadows.forEach(s=>{
+      ctx.shadowBlur=13;ctx.shadowColor='#050806';circle(s.x,s.y,s.r+5,'#080c09');ctx.shadowBlur=0;
+      circle(s.x,s.y,s.r,'#465047');
+      circle(s.x-4,s.y-2,2,'#b2bcae');circle(s.x+4,s.y-2,2,'#b2bcae');
+    });
+    // player
+    ctx.shadowBlur=15;ctx.shadowColor='#d7e7bc';circle(player.x,player.y,player.r+3,'#b9d69a');ctx.shadowBlur=0;
+    circle(player.x,player.y,player.r,'#e2e9d7');
+    circle(player.x+3,player.y-2,2,'#354337');
+    if(!running){
+      ctx.fillStyle='rgba(8,12,9,.78)';ctx.fillRect(0,0,W,H);
+      ctx.textAlign='center';ctx.fillStyle='#e2e9d7';ctx.font='bold 28px Verdana';
+      ctx.fillText(ended?'SHIFT OVER':'THE NIGHT IS QUIET',W/2,H/2-12);
+      ctx.fillStyle='#a6b29f';ctx.font='14px Verdana';
+      ctx.fillText(ended?`You collected ${score} ${score===1?'battery':'batteries'}.`:'Collect batteries. Stay away from the shadows.',W/2,H/2+20);
+      ctx.font='11px Verdana';ctx.fillText('PRESS START SHIFT TO PLAY AGAIN',W/2,H/2+52);
+    }
+  }
+  function update(now){
+    if(!running)return;
+    const dt=Math.min((now-lastFrame)/1000,.035);lastFrame=now;
+    let dx=0,dy=0;
+    if(keys.ArrowLeft||keys.a)dx--;if(keys.ArrowRight||keys.d)dx++;
+    if(keys.ArrowUp||keys.w)dy--;if(keys.ArrowDown||keys.s)dy++;
+    if(dx&&dy){dx*=.7071;dy*=.7071;}
+    player.x=clamp(player.x+dx*player.speed*dt,24,W-24);
+    player.y=clamp(player.y+dy*player.speed*dt,24,H-24);
+    shadows.forEach(s=>{
+      const vx=player.x-s.x,vy=player.y-s.y,dist=Math.hypot(vx,vy)||1;
+      s.x+=vx/dist*s.speed*dt;s.y+=vy/dist*s.speed*dt;
+      if(dist<s.r+player.r-1){
+        running=false;ended=true;
+        if(score>best){best=score;bestEl.textContent=best;try{localStorage.setItem('lastLightBest',best);}catch(e){}}
+      }
+    });
+    if(Math.hypot(player.x-battery.x,player.y-battery.y)<player.r+battery.r+2){
+      score++;scoreEl.textContent=score;battery=spawnPoint();
+      if(score%3===0)shadows.push({x:Math.random()<.5?25:W-25,y:Math.random()*(H-50)+25,r:13,speed:65+score*2});
+      shadows.forEach(s=>s.speed+=2.5);
+    }
+    const seconds=Math.floor((now-startedAt)/1000);
+    timeEl.textContent=`${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;
+  }
+  function loop(now){update(now);draw();requestAnimationFrame(loop);}
+  window.addEventListener('keydown',e=>{const k=e.key.length===1?e.key.toLowerCase():e.key;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();keys[k]=true;});
+  window.addEventListener('keyup',e=>{const k=e.key.length===1?e.key.toLowerCase():e.key;keys[k]=false;});
+  startBtn.addEventListener('click',reset);
+  player={x:W/2,y:H/2,r:10,speed:190};battery=spawnPoint();shadows=[];score=0;running=false;ended=false;draw();requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
